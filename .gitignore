@@ -1,0 +1,6 @@
+# Hasil download/run lokal Minecraft Bedrock - jangan ikut ter-commit
+bedrock/
+tools/
+bedrock-server.zip
+ngrok.log
+ngrok-address.txt

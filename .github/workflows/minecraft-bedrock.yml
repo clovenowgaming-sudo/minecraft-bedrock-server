@@ -1,0 +1,357 @@
+name: Minecraft Bedrock Server
+
+# Server Minecraft Bedrock/Pocket (BDS) 1.26.70.3 di GitHub-hosted runner,
+# diekspos ke publik lewat Ngrok TCP (port 19132).
+# Jalankan manual: tab Actions -> "Minecraft Bedrock Server" -> Run workflow,
+# lalu isi ngrok_authtoken dan pengaturan server lainnya.
+# PENTING: lihat bagian keterbatasan UDP Ngrok di minecraft-bedrock/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ngrok_authtoken:
+        description: "Ngrok authtoken (WAJIB diisi saat Run workflow, jangan di-commit ke repo)"
+        required: true
+        type: string
+      bedrock_version:
+        description: "Versi Bedrock Dedicated Server (BDS)"
+        required: true
+        default: "1.26.70.3"
+        type: string
+      server_name:
+        description: "Nama server"
+        required: true
+        default: "Dedicated Server"
+        type: string
+      gamemode:
+        description: "Gamemode pemain baru"
+        required: true
+        default: survival
+        type: choice
+        options:
+          - survival
+          - creative
+          - adventure
+      difficulty:
+        description: "Tingkat kesulitan"
+        required: true
+        default: normal
+        type: choice
+        options:
+          - peaceful
+          - easy
+          - normal
+          - hard
+      max_players:
+        description: "Maksimum pemain"
+        required: true
+        default: "10"
+        type: string
+      online_mode:
+        description: "Online mode (auth Xbox Live, disarankan true)"
+        required: true
+        default: true
+        type: boolean
+      allow_cheats:
+        description: "Izinkan cheats/commands"
+        required: true
+        default: false
+        type: boolean
+      allow_list:
+        description: "Aktifkan allowlist (hanya pemain di allowlist.json yang bisa join)"
+        required: true
+        default: false
+        type: boolean
+      level_name:
+        description: "Nama world/level"
+        required: true
+        default: "Bedrock level"
+        type: string
+      level_seed:
+        description: "Seed world (kosongkan = acak, hanya dipakai saat world pertama dibuat)"
+        required: false
+        default: ""
+        type: string
+      default_player_permission_level:
+        description: "Permission pemain pertama kali join"
+        required: true
+        default: member
+        type: choice
+        options:
+          - visitor
+          - member
+          - operator
+      view_distance:
+        description: "View distance (chunk)"
+        required: true
+        default: "32"
+        type: string
+      tick_distance:
+        description: "Tick distance (4-12)"
+        required: true
+        default: "4"
+        type: string
+      ngrok_region:
+        description: "Region Ngrok (ap = Asia Pacific/Singapore, paling dekat dari Indonesia)"
+        required: true
+        default: ap
+        type: choice
+        options:
+          - ap
+          - us
+          - eu
+          - au
+          - sa
+          - jp
+          - in
+      duration_hours:
+        description: "Durasi server jalan dalam jam, boleh desimal (mis. 5.5). Total job maks 6 jam, server dimaksimalkan 5.5 jam"
+        required: true
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minecraft-bedrock
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: Bedrock server + Ngrok
+    runs-on: ubuntu-latest
+    # 360 menit = 6 jam: batas maksimal GitHub-hosted runner, tidak bisa lebih.
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y unzip curl jq ca-certificates
+          # BDS butuh libcurl; nama paket beda di Ubuntu 22.04 vs 24.04.
+          sudo apt-get install -y libcurl4t64 || sudo apt-get install -y libcurl4 || true
+
+      - name: Download Bedrock Dedicated Server
+        env:
+          BEDROCK_VERSION: ${{ inputs.bedrock_version }}
+        run: |
+          set -euo pipefail
+          VERSION="${BEDROCK_VERSION:-1.26.70.3}"
+          URL="https://minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${VERSION}.zip"
+          echo "Downloading BDS ${VERSION} dari ${URL}"
+          curl -fL --retry 3 -o bedrock-server.zip "${URL}"
+          mkdir -p bedrock
+          unzip -q -o bedrock-server.zip -d bedrock
+          chmod +x bedrock/bedrock_server
+          test -x bedrock/bedrock_server
+
+          # Pastikan tidak ada library yang hilang.
+          if LD_LIBRARY_PATH=bedrock ldd bedrock/bedrock_server | grep -q "not found"; then
+            LD_LIBRARY_PATH=bedrock ldd bedrock/bedrock_server | grep "not found" || true
+            echo "::error::Ada dependency BDS yang hilang (lihat ldd di atas)."
+            exit 1
+          fi
+          echo "BDS ${VERSION} siap."
+
+      - name: Buat server.properties
+        env:
+          SERVER_NAME: ${{ inputs.server_name }}
+          GAMEMODE: ${{ inputs.gamemode }}
+          DIFFICULTY: ${{ inputs.difficulty }}
+          MAX_PLAYERS: ${{ inputs.max_players }}
+          ONLINE_MODE: ${{ inputs.online_mode }}
+          ALLOW_CHEATS: ${{ inputs.allow_cheats }}
+          ALLOW_LIST: ${{ inputs.allow_list }}
+          LEVEL_NAME: ${{ inputs.level_name }}
+          LEVEL_SEED: ${{ inputs.level_seed }}
+          DEFAULT_PERMISSION: ${{ inputs.default_player_permission_level }}
+          VIEW_DISTANCE: ${{ inputs.view_distance }}
+          TICK_DISTANCE: ${{ inputs.tick_distance }}
+        run: |
+          set -euo pipefail
+          {
+            printf '# server.properties - digenerate oleh GitHub Actions\n'
+            printf 'server-name=%s\n' "${SERVER_NAME}"
+            printf 'gamemode=%s\n' "${GAMEMODE}"
+            printf 'force-gamemode=false\n'
+            printf 'difficulty=%s\n' "${DIFFICULTY}"
+            printf 'allow-cheats=%s\n' "${ALLOW_CHEATS}"
+            printf 'max-players=%s\n' "${MAX_PLAYERS}"
+            printf 'online-mode=%s\n' "${ONLINE_MODE}"
+            printf 'allow-list=%s\n' "${ALLOW_LIST}"
+            printf 'server-port=19132\n'
+            printf 'server-portv6=19133\n'
+            printf 'enable-lan-visibility=false\n'
+            printf 'view-distance=%s\n' "${VIEW_DISTANCE}"
+            printf 'tick-distance=%s\n' "${TICK_DISTANCE}"
+            printf 'player-idle-timeout=30\n'
+            printf 'level-name=%s\n' "${LEVEL_NAME}"
+            printf 'level-seed=%s\n' "${LEVEL_SEED}"
+            printf 'default-player-permission-level=%s\n' "${DEFAULT_PERMISSION}"
+            printf 'compression-threshold=1\n'
+            printf 'compression-algorithm=zlib\n'
+            # Transport BDS 1.26.70.3 adalah NetherNet (default Mojang):
+            # TCP 19132 untuk signaling handshake, UDP 19132 untuk gameplay.
+            printf 'transport=nethernet\n'
+            printf 'server-udp-ports=19132\n'
+            printf '# server-public-ip= (dikosongkan: hostname Ngrok bukan IP, dan Ngrok tidak meneruskan UDP)\n'
+          } > bedrock/server.properties
+          echo "--- bedrock/server.properties ---"
+          cat bedrock/server.properties
+
+      - name: Install Ngrok & simpan authtoken
+        env:
+          NGROK_AUTHTOKEN: ${{ inputs.ngrok_authtoken }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NGROK_AUTHTOKEN:-}" ]; then
+            echo "::error::ngrok_authtoken kosong. Isi saat Run workflow."
+            exit 1
+          fi
+          echo "::add-mask::${NGROK_AUTHTOKEN}"
+          mkdir -p tools
+          curl -fsSL https://bin.ngrok.com/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz | tar -xzf - -C tools
+          chmod +x tools/ngrok
+          ./tools/ngrok version
+          ./tools/ngrok config add-authtoken "${NGROK_AUTHTOKEN}" >/dev/null
+          echo "Ngrok terinstall & authtoken tersimpan (tidak ditampilkan)."
+
+      - name: Jalankan server + Ngrok sampai durasi habis
+        env:
+          NGROK_REGION: ${{ inputs.ngrok_region }}
+          DURATION_HOURS: ${{ inputs.duration_hours }}
+          BEDROCK_VERSION: ${{ inputs.bedrock_version }}
+        run: |
+          set -uo pipefail
+          cd bedrock
+
+          # --- Mulai Ngrok TCP ke port 19132 (signaling NetherNet) ---
+          nohup "${GITHUB_WORKSPACE}/tools/ngrok" tcp --region "${NGROK_REGION}" 19132 --log stdout > ../ngrok.log 2>&1 &
+          NGROK_PID=$!
+
+          PUBLIC_URL=""
+          for _ in $(seq 1 30); do
+            PUBLIC_URL=$(curl -s http://localhost:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty' 2>/dev/null || true)
+            [ -n "${PUBLIC_URL}" ] && break
+            sleep 2
+          done
+
+          if [ -z "${PUBLIC_URL}" ]; then
+            echo "::error::Ngrok gagal start. Cek authtoken dan syarat TCP free-plan Ngrok (verifikasi kartu di dashboard)."
+            cat ../ngrok.log || true
+            kill "${NGROK_PID}" 2>/dev/null || true
+            exit 1
+          fi
+
+          ADDRESS="${PUBLIC_URL#tcp://}"
+          NGROK_HOST="${ADDRESS%:*}"
+          NGROK_PORT="${ADDRESS##*:}"
+          printf '%s\n' "${ADDRESS}" > ../ngrok-address.txt
+          {
+            echo "## Minecraft Bedrock Server ${BEDROCK_VERSION}"
+            echo "- **Address:** \`${NGROK_HOST}\`"
+            echo "- **Port:** \`${NGROK_PORT}\`"
+            echo "- Cara join: Minecraft Bedrock > Play > Servers > Add Server, Address = host di atas, Port = angka port di atas."
+            echo "- Region Ngrok: ${NGROK_REGION}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "=================================================="
+          echo "SERVER ADDRESS : ${NGROK_HOST}"
+          echo "SERVER PORT    : ${NGROK_PORT}"
+          echo "=================================================="
+
+          # --- Durasi jalan ---
+          # Total job dibatasi 360 menit (6 jam) oleh timeout-minutes di atas,
+          # itu batas maksimal GitHub-hosted runner. Waktu main server
+          # dimaksimalkan 5.5 jam supaya masih ada sisa waktu untuk setup,
+          # graceful stop, dan upload artifact sebelum job kena timeout.
+          HOURS="${DURATION_HOURS:-5}"
+          if ! [[ "${HOURS}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            echo "::warning::duration_hours '${HOURS}' tidak valid, pakai 5 jam."
+            HOURS=5
+          fi
+          EFFECTIVE_HOURS=$(awk -v h="${HOURS}" 'BEGIN { if (h < 0.25) h = 0.25; if (h > 5.5) h = 5.5; print h }')
+          DURATION_SECONDS=$(awk -v h="${EFFECTIVE_HOURS}" 'BEGIN { print int(h * 3600) }')
+          echo "Server jalan selama ${EFFECTIVE_HOURS} jam (maks 5.5 jam; total job maks 6 jam), lalu stop otomatis (graceful) dan world di-upload sebagai artifact."
+
+          # --- Mulai BDS dengan stdin dari FIFO agar bisa dikirim perintah stop ---
+          rm -f server.fifo server.log
+          mkfifo server.fifo
+          exec 3<>server.fifo
+          LD_LIBRARY_PATH=. ./bedrock_server < server.fifo > server.log 2>&1 &
+          SERVER_PID=$!
+
+          tail -f server.log &
+          TAIL_PID=$!
+          trap 'kill "${TAIL_PID}" 2>/dev/null || true' EXIT
+
+          # Tunggu server siap, lalu simpan server identity (sekali saja).
+          STARTED=0
+          for _ in $(seq 1 60); do
+            if grep -q "Server started" server.log 2>/dev/null; then
+              STARTED=1
+              break
+            fi
+            kill -0 "${SERVER_PID}" 2>/dev/null || break
+            sleep 5
+          done
+          if [ "${STARTED}" = "1" ]; then
+            echo "serveridentity save" >&3 || true
+            echo "Server siap. Silakan join lewat address Ngrok di atas."
+          fi
+
+          # Tunggu sampai durasi habis atau server mati sendiri.
+          START_SECONDS=${SECONDS}
+          while kill -0 "${SERVER_PID}" 2>/dev/null; do
+            ELAPSED=$((SECONDS - START_SECONDS))
+            if [ "${ELAPSED}" -ge "${DURATION_SECONDS}" ]; then
+              echo "Durasi ${EFFECTIVE_HOURS} jam habis, menghentikan server..."
+              echo "stop" >&3 || true
+              break
+            fi
+            sleep 10
+          done
+
+          # Beri waktu graceful stop maksimal 120 detik.
+          for _ in $(seq 1 24); do
+            kill -0 "${SERVER_PID}" 2>/dev/null || break
+            sleep 5
+          done
+          if kill -0 "${SERVER_PID}" 2>/dev/null; then
+            echo "::warning::Server tidak stop sendiri, kill paksa."
+            kill "${SERVER_PID}" 2>/dev/null || true
+          fi
+          wait "${SERVER_PID}" 2>/dev/null || true
+
+          kill "${NGROK_PID}" 2>/dev/null || true
+          exec 3>&- || true
+          kill "${TAIL_PID}" 2>/dev/null || true
+          trap - EXIT
+
+          echo "--- 50 baris terakhir server.log ---"
+          tail -n 50 server.log || true
+
+          if [ "${STARTED}" != "1" ]; then
+            echo "::error::Server gagal start (lihat log di atas / artifact server.log)."
+            exit 1
+          fi
+
+      - name: Upload world & log sebagai artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-world-${{ github.run_id }}
+          path: |
+            bedrock/worlds/**
+            bedrock/server.properties
+            bedrock/server.log
+            bedrock/allowlist.json
+            bedrock/permissions.json
+            bedrock/keys/**
+            ngrok.log
+            ngrok-address.txt
+          retention-days: 7
+          if-no-files-found: warn
