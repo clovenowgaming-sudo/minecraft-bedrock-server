@@ -1,6 +1,6 @@
 name: Minecraft Bedrock Server
 
-# Server Minecraft Bedrock/Pocket (BDS) 1.26.70.3 di GitHub-hosted runner,
+# Server Minecraft Bedrock/Pocket (BDS) 1.26.71.1 di GitHub-hosted runner,
 # diekspos ke publik lewat Ngrok TCP (port 19132).
 # Jalankan manual: tab Actions -> "Minecraft Bedrock Server" -> Run workflow,
 # lalu isi ngrok_authtoken dan pengaturan server lainnya.
@@ -16,7 +16,7 @@ on:
       bedrock_version:
         description: "Versi Bedrock Dedicated Server (BDS)"
         required: true
-        default: "1.26.70.3"
+        default: "1.26.71.1"
         type: string
       server_name:
         description: "Nama server"
@@ -140,15 +140,17 @@ jobs:
           BEDROCK_VERSION: ${{ inputs.bedrock_version }}
         run: |
           set -euo pipefail
-          VERSION="${BEDROCK_VERSION:-1.26.70.3}"
-          URL="https://minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${VERSION}.zip"
+          VERSION="${BEDROCK_VERSION:-1.26.71.1}"
+          URL="https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${VERSION}.zip"
           echo "Downloading BDS ${VERSION} dari ${URL}"
-          # HTTP/1.1 dipaksa: CDN Mojang (Azure) sering menutup stream HTTP/2
-          # dengan INTERNAL_ERROR di runner GitHub (curl exit 92).
-          if ! curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 3 \
+          # CDN Mojang me-reset semua stream HTTP/2 (curl exit 92 INTERNAL_ERROR)
+          # dan jalur IPv6-nya hang di 0 byte dari runner. Kombinasi yang
+          # terbukti mengalir: HTTP/1.1 + IPv4 (-4) + User-Agent browser.
+          UA_BROWSER="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+          if ! curl -fL --http1.1 -4 -A "${UA_BROWSER}" --retry 5 --retry-all-errors --retry-delay 3 \
               --connect-timeout 30 -o bedrock-server.zip "${URL}"; then
             echo "::warning::curl gagal, coba fallback wget..."
-            wget -q --tries=3 --timeout=60 -O bedrock-server.zip "${URL}"
+            wget -q --tries=3 --timeout=60 --user-agent="${UA_BROWSER}" -O bedrock-server.zip "${URL}"
           fi
           # Pastikan file zip valid (bukan halaman error HTML).
           unzip -tq bedrock-server.zip >/dev/null
@@ -202,7 +204,7 @@ jobs:
             printf 'default-player-permission-level=%s\n' "${DEFAULT_PERMISSION}"
             printf 'compression-threshold=1\n'
             printf 'compression-algorithm=zlib\n'
-            # Transport BDS 1.26.70.3 adalah NetherNet (default Mojang):
+            # Transport BDS 1.26.71.1 adalah NetherNet (default Mojang):
             # TCP 19132 untuk signaling handshake, UDP 19132 untuk gameplay.
             printf 'transport=nethernet\n'
             printf 'server-udp-ports=19132\n'

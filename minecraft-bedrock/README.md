@@ -1,6 +1,6 @@
 # Minecraft Bedrock Server di GitHub Actions + Ngrok
 
-Server **Minecraft Bedrock Dedicated Server (BDS) 1.26.70.3** yang jalan di
+Server **Minecraft Bedrock Dedicated Server (BDS) 1.26.71.1** yang jalan di
 GitHub-hosted runner (`ubuntu-latest`), lalu diekspos ke publik lewat
 **Ngrok TCP** di port `19132`.
 
@@ -15,7 +15,7 @@ kalau tidak berada di `.github/workflows/`.
 3. Isi form-nya:
    - `ngrok_authtoken` — **wajib**, paste authtoken Ngrok kamu di sini.
      Token **tidak** ditulis di file workflow/repo.
-   - `bedrock_version` — default `1.26.70.3`, biarkan saja kecuali mau ganti versi.
+   - `bedrock_version` — default `1.26.71.1`, biarkan saja kecuali mau ganti versi.
    - `server_name`, `gamemode`, `difficulty`, `max_players` — sesuai selera.
    - `online_mode` — biarkan `true` (auth Xbox Live).
    - `allow_cheats` — `true` kalau mau commands/cheats aktif.
@@ -32,7 +32,7 @@ kalau tidak berada di `.github/workflows/`.
    SERVER PORT    : 12345
    ```
 
-5. Join dari Minecraft Bedrock **versi 1.26.70.3 / 26.70** (versi client harus sama):
+5. Join dari Minecraft Bedrock **versi 1.26.71.1** (versi client harus sama dengan versi server):
    **Play → Servers → Add Server**, lalu:
    - Address: `0.tcp.ap.ngrok.io` (bagian sebelum `:`)
    - Port: `12345` (angka setelah `:`)
@@ -40,9 +40,9 @@ kalau tidak berada di `.github/workflows/`.
 
 ## Hal penting yang harus tahu
 
-### 1. Keterbatasan Ngrok: hanya TCP, Bedrock 1.26.70 juga butuh UDP
+### 1. Keterbatasan Ngrok: hanya TCP, Bedrock 1.26.71.1 juga butuh UDP
 
-BDS 1.26.70.3 memakai transport **NetherNet** (default Mojang sejak 26.50):
+BDS 1.26.71.1 memakai transport **NetherNet** (default Mojang sejak 26.50):
 
 - **TCP 19132** — signaling handshake (HTTP). Ini yang diteruskan Ngrok.
 - **UDP 19132** — gameplay. Ngrok **tidak bisa meneruskan UDP sama sekali**
@@ -102,7 +102,9 @@ Xbox/PlayStation/Switch tidak bisa join server custom lewat address.
 ## Yang di-generate workflow
 
 - Server di-download dari URL resmi Mojang:
-  `https://minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.70.3.zip`
+  `https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip`
+  (download pakai HTTP/1.1 + IPv4 + User-Agent browser — CDN Mojang me-reset
+  HTTP/2 dan jalur IPv6-nya hang di 0 byte dari runner).
 - `bedrock/server.properties` dibuat dari input workflow
   (`transport=nethernet`, `server-port=19132`, `server-udp-ports=19132`).
 - Ngrok agent v3 di-download dari `bin.ngrok.com`, dijalankan sebagai
