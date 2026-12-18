@@ -79,6 +79,13 @@ di setiap koneksi. Jadi:
   Minecraft.
 - Kalau punya token Pinggy Pro, tunnel bisa dibuat lebih tetap, tapi tetap
   perlu trigger run baru tiap sesi main (runner GitHub mati setelah run).
+- **Batas penting tunnel gratis: 60 menit.** Menurut dokumentasi Pinggy,
+  tunnel free-plan putus setelah 60 menit (reconnect akan mendapat alamat
+  baru). Jadi dengan tunnel gratis, sesi yang benar-benar bisa dimainkan
+  maksimal ±60 menit per run — lebih pendek dari batas job 6 jam. Lewat
+  itu, address/port lama tidak berlaku lagi. Untuk sesi lebih panjang
+  tanpa putus, perlu token Pinggy Pro (limit waktu hilang) diisi lewat
+  `pinggy_token`, atau jalankan run baru tiap sesi.
 
 ### 3. Durasi, biaya menit, dan world
 
