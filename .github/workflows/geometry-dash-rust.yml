@@ -64,14 +64,20 @@ jobs:
         with:
           ndk-version: r26b
           add-to-path: true
-      - uses: android-actions/setup-android@v3
+      # NOTE: no setup-android action - the ubuntu-latest image already ships
+      # the Android SDK at /usr/local/lib/android/sdk, and setup-android@v3
+      # fails on current images (it installs the removed legacy "tools"
+      # package). Just locate sdkmanager and install what's missing.
       - name: Install Android SDK packages
         continue-on-error: true
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" || true
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" || true
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android

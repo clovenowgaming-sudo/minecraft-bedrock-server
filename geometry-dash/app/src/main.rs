@@ -428,7 +428,7 @@ struct Particle {
 fn spawn_explosion(particles: &mut Vec<Particle>, x: f32, y: f32, color: Color, seed: u32) {
     for i in 0..26 {
         let a = ((seed.wrapping_mul(2654435761).wrapping_add(i * 40503) % 628) as f32) / 100.0;
-        let sp = 3.0 + ((i * 37 + seed as usize) % 7) as f32;
+        let sp = 3.0 + (((i as usize) * 37 + seed as usize) % 7) as f32;
         particles.push(Particle {
             x,
             y,
@@ -501,7 +501,7 @@ async fn main() {
     let levels = all_levels();
     let mut best = load_best(&levels);
 
-    let music: Option<Sound> = match load_sound_from_bytes(include_bytes!("../assets/neon_loop.wav")) {
+    let music: Option<Sound> = match load_sound_from_bytes(include_bytes!("../assets/neon_loop.wav")).await {
         Ok(s) => Some(s),
         Err(_) => None,
     };
