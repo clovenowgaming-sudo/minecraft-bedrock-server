@@ -2,5 +2,10 @@
 bedrock/
 tools/
 bedrock-server.zip
+pinggy-udp.out
+pinggy-tcp.out
+pinggy-ps.txt
+pinggy-udp-address.txt
+pinggy-tcp-address.txt
 ngrok.log
 ngrok-address.txt

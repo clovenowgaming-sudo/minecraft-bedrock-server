@@ -1,17 +1,21 @@
 name: Minecraft Bedrock Server
 
 # Server Minecraft Bedrock/Pocket (BDS) 1.26.71.1 di GitHub-hosted runner,
-# diekspos ke publik lewat Ngrok TCP (port 19132).
-# Jalankan manual: tab Actions -> "Minecraft Bedrock Server" -> Run workflow,
-# lalu isi ngrok_authtoken dan pengaturan server lainnya.
-# PENTING: lihat bagian keterbatasan UDP Ngrok di minecraft-bedrock/README.md.
+# diekspos ke publik lewat Pinggy:
+#   - TCP 19132  : signaling NetherNet (alamat ini yang diisi pemain di Minecraft)
+#   - UDP 19132  : gameplay (diteruskan Pinggy UDP, diiklankan BDS lewat
+#                  server-public-ip / server-udp-ports di server.properties)
+# Tunnel Pinggy gratis bersifat ephemeral (alamat/port berubah tiap run) dan
+# tidak butuh akun/token; token hanya perlu jika memakai fitur Pinggy Pro.
+# Jalankan manual: tab Actions -> "Minecraft Bedrock Server" -> Run workflow.
 
 on:
   workflow_dispatch:
     inputs:
-      ngrok_authtoken:
-        description: "Ngrok authtoken (WAJIB diisi saat Run workflow, jangan di-commit ke repo)"
-        required: true
+      pinggy_token:
+        description: "Token Pinggy (OPSIONAL - kosongkan untuk tunnel gratis ephemeral tanpa akun)"
+        required: false
+        default: ""
         type: string
       bedrock_version:
         description: "Versi Bedrock Dedicated Server (BDS)"
@@ -91,19 +95,6 @@ on:
         required: true
         default: "4"
         type: string
-      ngrok_region:
-        description: "Region Ngrok (ap = Asia Pacific/Singapore, paling dekat dari Indonesia)"
-        required: true
-        default: ap
-        type: choice
-        options:
-          - ap
-          - us
-          - eu
-          - au
-          - sa
-          - jp
-          - in
       duration_hours:
         description: "Durasi server jalan dalam jam, boleh desimal (mis. 5.5). Total job maks 6 jam, server dimaksimalkan 5.5 jam"
         required: true
@@ -119,7 +110,7 @@ concurrency:
 
 jobs:
   server:
-    name: Bedrock server + Ngrok
+    name: Bedrock server + Pinggy
     runs-on: ubuntu-latest
     # 360 menit = 6 jam: batas maksimal GitHub-hosted runner, tidak bisa lebih.
     timeout-minutes: 360
@@ -131,7 +122,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y unzip curl jq ca-certificates
+          sudo apt-get install -y unzip curl jq ca-certificates python3
           # BDS butuh libcurl; nama paket beda di Ubuntu 22.04 vs 24.04.
           sudo apt-get install -y libcurl4t64 || sudo apt-get install -y libcurl4 || true
 
@@ -143,9 +134,9 @@ jobs:
           VERSION="${BEDROCK_VERSION:-1.26.71.1}"
           URL="https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${VERSION}.zip"
           echo "Downloading BDS ${VERSION} dari ${URL}"
-          # CDN Mojang me-reset semua stream HTTP/2 (curl exit 92 INTERNAL_ERROR)
-          # dan jalur IPv6-nya hang di 0 byte dari runner. Kombinasi yang
-          # terbukti mengalir: HTTP/1.1 + IPv4 (-4) + User-Agent browser.
+          # CDN Mojang me-reset semua stream HTTP/2 (curl exit 92) dan jalur
+          # IPv6-nya hang di 0 byte dari runner. Kombinasi yang terbukti
+          # mengalir: HTTP/1.1 + IPv4 (-4) + User-Agent browser.
           UA_BROWSER="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
           if ! curl -fL --http1.1 -4 -A "${UA_BROWSER}" --retry 5 --retry-all-errors --retry-delay 3 \
               --connect-timeout 30 -o bedrock-server.zip "${URL}"; then
@@ -167,6 +158,105 @@ jobs:
           fi
           echo "BDS ${VERSION} siap."
 
+      - name: Install Pinggy CLI
+        run: |
+          set -euo pipefail
+          # Standalone binary (bundle runtime sendiri, tidak butuh Node.js).
+          # install.sh dari pinggy.io mengajak login device via email, tidak
+          # cocok untuk CI, karena itu binary release dipakai langsung.
+          PINGGY_VERSION="0.7.1"
+          mkdir -p tools
+          curl -fsSL --retry 3 -o tools/pinggy \
+            "https://github.com/Pinggy-io/cli-js/releases/download/v${PINGGY_VERSION}/pinggy-linux-x64"
+          curl -fsSL --retry 3 -o tools/SHA256SUMS \
+            "https://github.com/Pinggy-io/cli-js/releases/download/v${PINGGY_VERSION}/SHA256SUMS"
+          grep " pinggy-linux-x64$" tools/SHA256SUMS \
+            | sed 's/pinggy-linux-x64/tools\/pinggy/' | sha256sum -c -
+          chmod +x tools/pinggy
+          tools/pinggy --version || tools/pinggy --help | head -20
+
+      - name: Start Pinggy UDP tunnel (gameplay)
+        id: pinggy_udp
+        env:
+          PINGGY_TOKEN: ${{ inputs.pinggy_token }}
+        run: |
+          set -uo pipefail
+          PINGGY_BIN="${GITHUB_WORKSPACE}/tools/pinggy"
+          TOKEN_ARGS=()
+          if [ -n "${PINGGY_TOKEN:-}" ]; then
+            TOKEN_ARGS=(--token "${PINGGY_TOKEN}")
+          fi
+
+          find_pinggy_addr() {
+            # Alamat publik Pinggy berbentuk host.a.pinggy.link:<port>
+            grep -ohE '[A-Za-z0-9._-]+\.a\.pinggy\.link:[0-9]+' "$@" 2>/dev/null | head -n1 || true
+          }
+          find_ip_addr() {
+            grep -ohE '[0-9]{1,3}([.][0-9]{1,3}){3}:[0-9]+' "$@" 2>/dev/null \
+              | grep -v '^127[.]' | head -n1 || true
+          }
+
+          echo "Starting Pinggy UDP tunnel -> localhost:19132 ..."
+          if ! "${PINGGY_BIN}" --type udp -l 19132 "${TOKEN_ARGS[@]}" --b > pinggy-udp.out 2>&1; then
+            echo "::error::Pinggy CLI gagal menjalankan tunnel UDP"
+            cat pinggy-udp.out || true
+            exit 1
+          fi
+          cat pinggy-udp.out || true
+
+          UDP_ADDRESS=""
+          for attempt in $(seq 1 30); do
+            UDP_ADDRESS=$(find_pinggy_addr pinggy-udp.out)
+            if [ -z "${UDP_ADDRESS}" ]; then
+              "${PINGGY_BIN}" ps > pinggy-ps.txt 2>&1 || true
+              UDP_ADDRESS=$(find_pinggy_addr pinggy-ps.txt)
+            fi
+            if [ -z "${UDP_ADDRESS}" ]; then
+              UDP_ADDRESS=$(find_ip_addr pinggy-udp.out pinggy-ps.txt)
+            fi
+            [ -n "${UDP_ADDRESS}" ] && break
+            if [ $((attempt % 5)) -eq 1 ]; then
+              echo "Menunggu alamat publik UDP Pinggy... percobaan ${attempt}/30"
+            fi
+            sleep 2
+          done
+
+          echo "--- pinggy-udp.out ---"
+          cat pinggy-udp.out || true
+          echo "--- pinggy ps ---"
+          "${PINGGY_BIN}" ps 2>&1 || true
+
+          if [ -z "${UDP_ADDRESS}" ]; then
+            echo "::error::Alamat publik UDP Pinggy tidak ditemukan dari output CLI / pinggy ps (lihat output di atas dan artifact)."
+            "${PINGGY_BIN}" logs 2>&1 | tail -50 || true
+            exit 1
+          fi
+
+          UDP_HOST="${UDP_ADDRESS%:*}"
+          UDP_PORT="${UDP_ADDRESS##*:}"
+
+          # server-public-ip di BDS harus berupa IP mentah, bukan hostname.
+          if [[ "${UDP_HOST}" =~ ^[0-9]{1,3}([.][0-9]{1,3}){3}$ ]]; then
+            UDP_IP="${UDP_HOST}"
+          else
+            UDP_IP=$(python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "${UDP_HOST}" 2>/dev/null || true)
+          fi
+          if ! [[ "${UDP_IP:-}" =~ ^[0-9]{1,3}([.][0-9]{1,3}){3}$ ]]; then
+            echo "::error::Gagal resolve UDP host ${UDP_HOST} ke IPv4 (hasil: '${UDP_IP:-}')."
+            exit 1
+          fi
+
+          printf '%s\n' "${UDP_ADDRESS}" > pinggy-udp-address.txt
+          {
+            echo "udp_address=${UDP_ADDRESS}"
+            echo "udp_host=${UDP_HOST}"
+            echo "udp_port=${UDP_PORT}"
+            echo "udp_ip=${UDP_IP}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "Pinggy UDP publik : ${UDP_ADDRESS}"
+          echo "UDP diiklankan BDS: ${UDP_IP}:${UDP_PORT} -> localhost:19132"
+
       - name: Buat server.properties
         env:
           SERVER_NAME: ${{ inputs.server_name }}
@@ -181,8 +271,14 @@ jobs:
           DEFAULT_PERMISSION: ${{ inputs.default_player_permission_level }}
           VIEW_DISTANCE: ${{ inputs.view_distance }}
           TICK_DISTANCE: ${{ inputs.tick_distance }}
+          UDP_PUBLIC_IP: ${{ steps.pinggy_udp.outputs.udp_ip }}
+          UDP_PUBLIC_PORT: ${{ steps.pinggy_udp.outputs.udp_port }}
         run: |
           set -euo pipefail
+          if [ -z "${UDP_PUBLIC_IP:-}" ] || [ -z "${UDP_PUBLIC_PORT:-}" ]; then
+            echo "::error::Output Pinggy UDP kosong, server.properties tidak dibuat."
+            exit 1
+          fi
           {
             printf '# server.properties - digenerate oleh GitHub Actions\n'
             printf 'server-name=%s\n' "${SERVER_NAME}"
@@ -194,7 +290,6 @@ jobs:
             printf 'online-mode=%s\n' "${ONLINE_MODE}"
             printf 'allow-list=%s\n' "${ALLOW_LIST}"
             printf 'server-port=19132\n'
-            printf 'server-portv6=19133\n'
             printf 'enable-lan-visibility=false\n'
             printf 'view-distance=%s\n' "${VIEW_DISTANCE}"
             printf 'tick-distance=%s\n' "${TICK_DISTANCE}"
@@ -204,89 +299,86 @@ jobs:
             printf 'default-player-permission-level=%s\n' "${DEFAULT_PERMISSION}"
             printf 'compression-threshold=1\n'
             printf 'compression-algorithm=zlib\n'
-            # Transport BDS 1.26.71.1 adalah NetherNet (default Mojang):
-            # TCP 19132 untuk signaling handshake, UDP 19132 untuk gameplay.
-            printf 'transport=nethernet\n'
-            printf 'server-udp-ports=19132\n'
-            printf '# server-public-ip= (dikosongkan: hostname Ngrok bukan IP, dan Ngrok tidak meneruskan UDP)\n'
+            # BDS 1.26.71.1 hanya memakai transport NetherNet:
+            # TCP 19132 untuk signaling, UDP untuk gameplay. Karena server
+            # ada di balik tunnel Pinggy (NAT), alamat UDP publik wajib
+            # diiklankan secara eksplisit lewat dua key ini:
+            printf 'server-public-ip=%s\n' "${UDP_PUBLIC_IP}"
+            printf 'server-udp-ports=%s:19132\n' "${UDP_PUBLIC_PORT}"
           } > bedrock/server.properties
           echo "--- bedrock/server.properties ---"
           cat bedrock/server.properties
 
-      - name: Install Ngrok & simpan authtoken
+      - name: Jalankan server + Pinggy TCP sampai durasi habis
         env:
-          NGROK_AUTHTOKEN: ${{ inputs.ngrok_authtoken }}
-        run: |
-          set -euo pipefail
-          if [ -z "${NGROK_AUTHTOKEN:-}" ]; then
-            echo "::error::ngrok_authtoken kosong. Isi saat Run workflow."
-            exit 1
-          fi
-          echo "::add-mask::${NGROK_AUTHTOKEN}"
-          mkdir -p tools
-          curl -fsSL https://bin.ngrok.com/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz | tar -xzf - -C tools
-          chmod +x tools/ngrok
-          ./tools/ngrok version
-          ./tools/ngrok config add-authtoken "${NGROK_AUTHTOKEN}" >/dev/null
-          echo "Ngrok terinstall & authtoken tersimpan (tidak ditampilkan)."
-
-      - name: Jalankan server + Ngrok sampai durasi habis
-        env:
-          NGROK_REGION: ${{ inputs.ngrok_region }}
+          PINGGY_TOKEN: ${{ inputs.pinggy_token }}
           DURATION_HOURS: ${{ inputs.duration_hours }}
           BEDROCK_VERSION: ${{ inputs.bedrock_version }}
         run: |
           set -uo pipefail
           cd bedrock
+          PINGGY_BIN="${GITHUB_WORKSPACE}/tools/pinggy"
+          TOKEN_ARGS=()
+          if [ -n "${PINGGY_TOKEN:-}" ]; then
+            TOKEN_ARGS=(--token "${PINGGY_TOKEN}")
+          fi
 
-          # --- Mulai Ngrok TCP ke port 19132 (signaling NetherNet) ---
-          nohup "${GITHUB_WORKSPACE}/tools/ngrok" tcp --region "${NGROK_REGION}" 19132 --log stdout > ../ngrok.log 2>&1 &
-          NGROK_PID=$!
+          find_pinggy_addr() {
+            grep -ohE '[A-Za-z0-9._-]+\.a\.pinggy\.link:[0-9]+' "$@" 2>/dev/null | head -n1 || true
+          }
+          find_ip_addr() {
+            grep -ohE '[0-9]{1,3}([.][0-9]{1,3}){3}:[0-9]+' "$@" 2>/dev/null \
+              | grep -v '^127[.]' | head -n1 || true
+          }
 
-          PUBLIC_URL=""
+          # --- Mulai Pinggy TCP (signaling NetherNet, alamat join pemain) ---
+          echo "Starting Pinggy TCP tunnel -> localhost:19132 ..."
+          if ! "${PINGGY_BIN}" --type tcp -l 19132 "${TOKEN_ARGS[@]}" --b > ../pinggy-tcp.out 2>&1; then
+            echo "::error::Pinggy CLI gagal menjalankan tunnel TCP"
+            cat ../pinggy-tcp.out || true
+            timeout 20 "${PINGGY_BIN}" daemon stop >/dev/null 2>&1 || true
+            exit 1
+          fi
+          cat ../pinggy-tcp.out || true
+
+          TCP_ADDRESS=""
           for attempt in $(seq 1 30); do
-            PUBLIC_URL=$(curl -s --max-time 3 http://localhost:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty' 2>/dev/null || true)
-            [ -n "${PUBLIC_URL}" ] && break
-            # Gagal cepat: jangan menunggu 60 detik kalau proses Ngrok sudah
-            # mati atau log-nya menunjukkan error fatal (mis. ERR_NGROK_8013
-            # = wajib verifikasi kartu untuk TCP free-plan).
-            if ! kill -0 "${NGROK_PID}" 2>/dev/null; then
-              echo "::error::Proses Ngrok mati sebelum tunnel jadi."
-              break
+            # Utamakan output perintah TCP ini sendiri; output `pinggy ps`
+            # sekarang berisi dua tunnel (UDP + TCP), jadi hanya baris yang
+            # menyebut tcp yang dipakai sebagai fallback.
+            TCP_ADDRESS=$(find_pinggy_addr ../pinggy-tcp.out)
+            if [ -z "${TCP_ADDRESS}" ]; then
+              "${PINGGY_BIN}" ps > ../pinggy-ps.txt 2>&1 || true
+              TCP_LINE=$(grep -i "tcp" ../pinggy-ps.txt 2>/dev/null | head -n1 || true)
+              if [ -n "${TCP_LINE}" ]; then
+                TCP_ADDRESS=$(printf '%s\n' "${TCP_LINE}" | grep -ohE '[A-Za-z0-9._-]+\.a\.pinggy\.link:[0-9]+' | head -n1 || true)
+                if [ -z "${TCP_ADDRESS}" ]; then
+                  TCP_ADDRESS=$(printf '%s\n' "${TCP_LINE}" | grep -ohE '[0-9]{1,3}([.][0-9]{1,3}){3}:[0-9]+' | grep -v '^127[.]' | head -n1 || true)
+                fi
+              fi
             fi
-            if grep -qE "ERR_NGROK_|command failed" ../ngrok.log 2>/dev/null; then
-              echo "::error::Ngrok menolak tunnel (lihat ngrok.log di bawah)."
-              break
-            fi
+            [ -n "${TCP_ADDRESS}" ] && break
             if [ $((attempt % 5)) -eq 1 ]; then
-              echo "Menunggu tunnel Ngrok... percobaan ${attempt}/30"
+              echo "Menunggu alamat publik TCP Pinggy... percobaan ${attempt}/30"
             fi
             sleep 2
           done
 
-          if [ -z "${PUBLIC_URL}" ]; then
-            echo "::error::Ngrok gagal start. Penyebab umum: ERR_NGROK_8013 wajib verifikasi kartu (tidak ditarik biaya) di https://dashboard.ngrok.com/settings#id-verification, atau authtoken tidak valid."
-            echo "--- ngrok.log ---"
-            cat ../ngrok.log || true
-            kill "${NGROK_PID}" 2>/dev/null || true
+          if [ -z "${TCP_ADDRESS}" ]; then
+            echo "::error::Alamat publik TCP Pinggy tidak ditemukan dari output CLI / pinggy ps (lihat output di bawah dan artifact)."
+            echo "--- pinggy-tcp.out ---"
+            cat ../pinggy-tcp.out || true
+            echo "--- pinggy ps ---"
+            cat ../pinggy-ps.txt || true
+            "${PINGGY_BIN}" logs 2>&1 | tail -50 || true
+            timeout 20 "${PINGGY_BIN}" daemon stop >/dev/null 2>&1 || true
             exit 1
           fi
 
-          ADDRESS="${PUBLIC_URL#tcp://}"
-          NGROK_HOST="${ADDRESS%:*}"
-          NGROK_PORT="${ADDRESS##*:}"
-          printf '%s\n' "${ADDRESS}" > ../ngrok-address.txt
-          {
-            echo "## Minecraft Bedrock Server ${BEDROCK_VERSION}"
-            echo "- **Address:** \`${NGROK_HOST}\`"
-            echo "- **Port:** \`${NGROK_PORT}\`"
-            echo "- Cara join: Minecraft Bedrock > Play > Servers > Add Server, Address = host di atas, Port = angka port di atas."
-            echo "- Region Ngrok: ${NGROK_REGION}"
-          } >> "${GITHUB_STEP_SUMMARY}"
-          echo "=================================================="
-          echo "SERVER ADDRESS : ${NGROK_HOST}"
-          echo "SERVER PORT    : ${NGROK_PORT}"
-          echo "=================================================="
+          TCP_HOST="${TCP_ADDRESS%:*}"
+          TCP_PORT="${TCP_ADDRESS##*:}"
+          printf '%s\n' "${TCP_ADDRESS}" > ../pinggy-tcp-address.txt
+          echo "Pinggy TCP publik : ${TCP_ADDRESS}"
 
           # --- Durasi jalan ---
           # Total job dibatasi 360 menit (6 jam) oleh timeout-minutes di atas,
@@ -325,7 +417,18 @@ jobs:
           done
           if [ "${STARTED}" = "1" ]; then
             echo "serveridentity save" >&3 || true
-            echo "Server siap. Silakan join lewat address Ngrok di atas."
+            {
+              echo "## Minecraft Bedrock Server ${BEDROCK_VERSION}"
+              echo "- **Address (buat join):** ${TCP_HOST}"
+              echo "- **Port (buat join):** ${TCP_PORT}"
+              echo "- Cara join: Minecraft Bedrock > Play > Servers > Add Server, Address = host di atas, Port = angka port di atas."
+              echo "- UDP gameplay diteruskan Pinggy (diiklankan otomatis oleh server, tidak perlu diisi pemain)."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "=================================================="
+            echo "SERVER ADDRESS : ${TCP_HOST}"
+            echo "SERVER PORT    : ${TCP_PORT}"
+            echo "=================================================="
+            echo "Server siap. Silakan join lewat address Pinggy TCP di atas."
           fi
 
           # Tunggu sampai durasi habis atau server mati sendiri.
@@ -351,7 +454,7 @@ jobs:
           fi
           wait "${SERVER_PID}" 2>/dev/null || true
 
-          kill "${NGROK_PID}" 2>/dev/null || true
+          timeout 20 "${PINGGY_BIN}" daemon stop >/dev/null 2>&1 || true
           exec 3>&- || true
           kill "${TAIL_PID}" 2>/dev/null || true
           trap - EXIT
@@ -376,7 +479,10 @@ jobs:
             bedrock/allowlist.json
             bedrock/permissions.json
             bedrock/keys/**
-            ngrok.log
-            ngrok-address.txt
+            pinggy-udp.out
+            pinggy-tcp.out
+            pinggy-ps.txt
+            pinggy-udp-address.txt
+            pinggy-tcp-address.txt
           retention-days: 7
           if-no-files-found: warn
