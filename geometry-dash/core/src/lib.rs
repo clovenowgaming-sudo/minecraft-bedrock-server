@@ -406,7 +406,38 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
         p.dead = true;
         return;
     }
-    p.grounded = grounded_new;
+    // Standing exactly on a surface gives zero penetration, so the tile
+    // below/above falls outside the overlap range above and grounded
+    // would flicker every other substep (breaking robot charge, ball
+    // flips, hold-jumps...). Probe the surface tile in the gravity
+    // direction: grounded iff a solid sits within a hair of the feet/head
+    // and we are not moving away from that surface.
+    let mut grounded_probe = false;
+    if !grounded_new {
+        let toward = p.vy * p.grav_dir as f32; // <= 0: moving toward the surface
+        if toward <= 0.5 {
+            let (ty, dist) = if p.grav_dir == 1 {
+                let surf = p.y - h;
+                let ty = (surf - 0.02).floor() as i32;
+                (ty, surf - (ty as f32 + 1.0))
+            } else {
+                let surf = p.y + h;
+                let ty = (surf + 0.02).floor() as i32;
+                (ty, ty as f32 - surf)
+            };
+            if dist >= -0.01 && dist <= 0.06 {
+                let qx1 = (p.x - h + 0.02).floor() as i32;
+                let qx2 = (p.x + h - 0.02).floor() as i32;
+                for tx in qx1..=qx2 {
+                    if level.is_solid(tx, ty) {
+                        grounded_probe = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    p.grounded = grounded_new || grounded_probe;
 
     // ---- spikes ------------------------------------------------------------
     let sh = if p.mode == Mode::Wave { 0.30 } else { h };
@@ -673,7 +704,8 @@ mod tests {
         run(&mut g, 0.6, Input::hold());
         assert!(g.player.y > y0 + 2.0, "ship {} -> {}", y0, g.player.y);
         let y1 = g.player.y;
-        run(&mut g, 0.6, Input::idle());
+        // ship momentum takes ~0.5s just to reverse, so give it a second
+        run(&mut g, 1.2, Input::idle());
         assert!(g.player.y < y1 - 1.0, "ship should fall when released");
     }
 
@@ -712,7 +744,7 @@ mod tests {
             g.player.mode = Mode::Robot;
             let mut peak = 0.0f32;
             let charge_steps = (charge_seconds * 60.0) as i32;
-            for i in 0..charge_steps {
+            for _i in 0..charge_steps {
                 g.step(Input::hold(), 1.0 / 60.0);
                 peak = peak.max(g.player.y);
             }
