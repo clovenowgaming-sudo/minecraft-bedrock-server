@@ -143,7 +143,15 @@ jobs:
           VERSION="${BEDROCK_VERSION:-1.26.70.3}"
           URL="https://minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${VERSION}.zip"
           echo "Downloading BDS ${VERSION} dari ${URL}"
-          curl -fL --retry 3 -o bedrock-server.zip "${URL}"
+          # HTTP/1.1 dipaksa: CDN Mojang (Azure) sering menutup stream HTTP/2
+          # dengan INTERNAL_ERROR di runner GitHub (curl exit 92).
+          if ! curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 3 \
+              --connect-timeout 30 -o bedrock-server.zip "${URL}"; then
+            echo "::warning::curl gagal, coba fallback wget..."
+            wget -q --tries=3 --timeout=60 -O bedrock-server.zip "${URL}"
+          fi
+          # Pastikan file zip valid (bukan halaman error HTML).
+          unzip -tq bedrock-server.zip >/dev/null
           mkdir -p bedrock
           unzip -q -o bedrock-server.zip -d bedrock
           chmod +x bedrock/bedrock_server
