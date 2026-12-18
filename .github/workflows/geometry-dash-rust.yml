@@ -82,7 +82,7 @@ jobs:
         with:
           targets: aarch64-linux-android
       - name: Install cargo-quad-apk
-        run: cargo install --git https://github.com/hoklims/cargo-quad-apk
+        run: cargo install --git https://github.com/hoklims/cargo-quad-apk cargo-quad-apk
       - name: Build release APK
         env:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
