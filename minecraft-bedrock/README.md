@@ -91,7 +91,9 @@ mentok di UDP.
 ### 4. Syarat Ngrok free-plan
 
 TCP endpoint di free-plan Ngrok sekarang mensyaratkan akun terverifikasi
-kartu (tidak ditarik biaya) — tanpa itu tunnel TCP akan ditolak Ngrok.
+kartu (tidak ditarik biaya) — tanpa itu tunnel TCP akan ditolak Ngrok
+dengan error **`ERR_NGROK_8013`**. Tambahkan kartu di
+https://dashboard.ngrok.com/settings#id-verification (tidak ditarik biaya).
 Address/port dari free-plan juga acak setiap run, dan ada batas bandwidth.
 
 ### 5. Platform yang bisa join by-address

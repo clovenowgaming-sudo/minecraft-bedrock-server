@@ -244,14 +244,29 @@ jobs:
           NGROK_PID=$!
 
           PUBLIC_URL=""
-          for _ in $(seq 1 30); do
-            PUBLIC_URL=$(curl -s http://localhost:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty' 2>/dev/null || true)
+          for attempt in $(seq 1 30); do
+            PUBLIC_URL=$(curl -s --max-time 3 http://localhost:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty' 2>/dev/null || true)
             [ -n "${PUBLIC_URL}" ] && break
+            # Gagal cepat: jangan menunggu 60 detik kalau proses Ngrok sudah
+            # mati atau log-nya menunjukkan error fatal (mis. ERR_NGROK_8013
+            # = wajib verifikasi kartu untuk TCP free-plan).
+            if ! kill -0 "${NGROK_PID}" 2>/dev/null; then
+              echo "::error::Proses Ngrok mati sebelum tunnel jadi."
+              break
+            fi
+            if grep -qE "ERR_NGROK_|command failed" ../ngrok.log 2>/dev/null; then
+              echo "::error::Ngrok menolak tunnel (lihat ngrok.log di bawah)."
+              break
+            fi
+            if [ $((attempt % 5)) -eq 1 ]; then
+              echo "Menunggu tunnel Ngrok... percobaan ${attempt}/30"
+            fi
             sleep 2
           done
 
           if [ -z "${PUBLIC_URL}" ]; then
-            echo "::error::Ngrok gagal start. Cek authtoken dan syarat TCP free-plan Ngrok (verifikasi kartu di dashboard)."
+            echo "::error::Ngrok gagal start. Penyebab umum: ERR_NGROK_8013 wajib verifikasi kartu (tidak ditarik biaya) di https://dashboard.ngrok.com/settings#id-verification, atau authtoken tidak valid."
+            echo "--- ngrok.log ---"
             cat ../ngrok.log || true
             kill "${NGROK_PID}" 2>/dev/null || true
             exit 1
